@@ -1,0 +1,16 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Environment variables (credentials)
+.env
+.env.local
+.env.*.local
+
+# Editor & OS files
+.DS_Store
+*.swp
+*.swo
+*~

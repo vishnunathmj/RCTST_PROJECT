@@ -1,0 +1,13 @@
+id,scenario_name,voltage_input,temp_input,expected_status,rpm_output,visual_color_hex
+1,Normal Operation (Cool),12,30,OPTIMAL,1800,#3b82f6
+2,Normal Operation (Warm),12,40,OPTIMAL,2000,#3b82f6
+3,Normal Operation (Upper),12,50,OPTIMAL,2500,#3b82f6
+4,Heavy Load (Moderate),12,55,HEAVY_LOAD,2700,#f97316
+5,Heavy Load (High),12,70,HEAVY_LOAD,3000,#f97316
+6,Heavy Load (Peak),12,80,HEAVY_LOAD,3200,#f97316
+7,Critical Failure (Overheat),12,85,CRITICAL_FAILURE,0,#ef4444
+8,Critical Failure (Extreme),12,95,CRITICAL_FAILURE,0,#ef4444
+9,Low Voltage,8,45,LOW_VOLTAGE,1200,#eab308
+10,Overvoltage Spike,16,45,OVERVOLTAGE,2500,#f97316
+11,Overvoltage + Heat,16,75,CRITICAL_FAILURE,0,#ef4444
+12,Dead Fan (No Power),0,45,NO_POWER,0,#64748b

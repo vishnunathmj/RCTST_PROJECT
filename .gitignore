@@ -1,0 +1,6 @@
+node_modules/
+__pycache__/
+*.pyc
+backend/backend.log
+.env
+.DS_Store
