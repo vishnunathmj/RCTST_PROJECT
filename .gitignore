@@ -4,3 +4,4 @@ __pycache__/
 backend/backend.log
 .env
 .DS_Store
+GIT TOKEN
