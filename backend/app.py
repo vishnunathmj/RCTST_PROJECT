@@ -9,11 +9,11 @@ from logic_engine import simulate, parse_prompt
 app = Flask(__name__)
 
 # 1. Enable CORS for the Flask app
-# For production, you can replace "*" with your Vercel URL later
+# Allows your Vercel frontend to talk to this Render backend
 CORS(app, resources={r"/*": {"origins": "*"}})
 
-# 2. Initialize SocketIO with eventlet for production stability
-# We use cors_allowed_origins="*" to allow the frontend to connect
+# 2. Initialize SocketIO with eventlet
+# Crucial for real-time performance on Render
 socketio = SocketIO(
     app, 
     cors_allowed_origins="*", 
@@ -53,15 +53,21 @@ def rest_ask():
 def receive_fan_data():
     """Receive live fan data from ESP32 and broadcast to frontend."""
     data = request.json
+    
+    # We only update the core fields: RPM, Temperature, and Status
     latest_fan_data.update({
         "rpm": data.get("rpm", 0),
         "temp": data.get("temp", 0.0),
         "status": data.get("status", "UNKNOWN"),
         "last_updated": datetime.now().isoformat()
     })
-    print(f'[LIVE] Received fan data: {latest_fan_data}')
-    # Broadcast to all connected WebSocket clients
+    
+    # Print to Render logs for debugging
+    print(f'[LIVE] Fan Update: {latest_fan_data["rpm"]} RPM | {latest_fan_data["temp"]}°C')
+    
+    # Broadcast the data to every phone/laptop connected to the site
     socketio.emit('live_fan_data', latest_fan_data)
+    
     return jsonify({"message": "OK"}), 200
 
 @app.route('/fan-data', methods=['GET'])
@@ -117,12 +123,8 @@ def handle_ask_question(data):
 # ---------------------------------------------------------------------------
 
 if __name__ == '__main__':
-    # Get port from environment variable (default to 5000 for local dev)
+    # Render provides the PORT variable; default to 5000 for your local laptop
     port = int(os.environ.get("PORT", 5000))
     
-    print('=' * 50)
-    print(f' RTCST Backend - Running on Port {port}')
-    print('=' * 50)
-    
-    # Debug=False is recommended for production
+    # Run the server
     socketio.run(app, host='0.0.0.0', port=port, debug=False)

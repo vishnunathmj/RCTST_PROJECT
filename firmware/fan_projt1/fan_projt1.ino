@@ -1,25 +1,31 @@
 /*
  * ============================================================
  * RTCST - Real-Time CPU Fan Digital Twin (Cloud Edition)
- * ESP32 Firmware — Reads real fan RPM via tachometer (GPIO 27)
+ * ESP32 Firmware — Fan RPM (GPIO 27) & DHT22 Temp (GPIO 4)
  * ============================================================
  */
 
+#include "DHT.h"
 #include <HTTPClient.h>
 #include <WiFi.h>
-#include <WiFiClientSecure.h> // Required for HTTPS/Cloud communication
+#include <WiFiClientSecure.h>
 
 // ──────────────────────────────────────────────
 // WiFi & Backend Config
 // ──────────────────────────────────────────────
 const char *ssid = "sepultura";
 const char *password = "R4t4m4h4tt4";
-
-// Your permanent cloud endpoint
 const char *serverName = "https://rtcst-git.onrender.com/fan-data";
 
 // ──────────────────────────────────────────────
-// Tachometer Config (DO NOT ALTER)
+// DHT22 Config (Ambient Temperature Only)
+// ──────────────────────────────────────────────
+#define DHTPIN 4
+#define DHTTYPE DHT22
+DHT dht(DHTPIN, DHTTYPE);
+
+// ──────────────────────────────────────────────
+// Tachometer Config (Fan RPM)
 // ──────────────────────────────────────────────
 #define TACH_PIN 27
 #define PULSES_PER_REV 2
@@ -33,25 +39,16 @@ unsigned long lastSendTime = 0;
 float currentRPM = 0;
 String fanStatus = "OFF";
 
-// Interrupt Service Routine — counts tach pulses
+// Interrupt Service Routine
 void IRAM_ATTR tachISR() { pulseCount++; }
-
-// Read ESP32 internal temperature
-float getTemp() {
-  float baseTemp = temperatureRead();
-  float tempC = (baseTemp - 32.0) * 5.0 / 9.0;
-  if (tempC < 20.0)
-    tempC = 28.0;
-  if (tempC > 80.0)
-    tempC = 55.0;
-  return tempC;
-}
 
 void setup() {
   Serial.begin(115200);
   Serial.println("\n========================================");
-  Serial.println(" RTCST — ESP32 Fan Digital Twin (CLOUD)");
+  Serial.println(" RTCST — ESP32 Fan + DHT22 (CLOUD)");
   Serial.println("========================================");
+
+  dht.begin();
 
   pinMode(TACH_PIN, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(TACH_PIN), tachISR, FALLING);
@@ -63,15 +60,12 @@ void setup() {
     Serial.print(".");
   }
   Serial.println("\nWiFi CONNECTED!");
-  Serial.print("Target Cloud Server: ");
-  Serial.println(serverName);
-  Serial.println("========================================\n");
 }
 
 void loop() {
   unsigned long now = millis();
 
-  // ── 1. Calculate RPM (Fan logic remains untouched) ──
+  // ── 1. Calculate RPM ──
   if (now - lastRpmCalcTime >= RPM_CALC_INTERVAL_MS) {
     noInterrupts();
     unsigned long pulses = pulseCount;
@@ -79,9 +73,6 @@ void loop() {
     interrupts();
 
     float elapsedMs = now - lastRpmCalcTime;
-
-    // Formula: $currentRPM = \left( \frac{pulses}{PULSES\_PER\_REV} \right)
-    // \times \left( \frac{60000.0}{elapsedMs} \right)$
     currentRPM = (pulses / (float)PULSES_PER_REV) * (60000.0 / elapsedMs);
 
     if (currentRPM < MIN_RPM_THRESHOLD) {
@@ -96,29 +87,38 @@ void loop() {
                   fanStatus.c_str());
   }
 
-  // ── 2. Send data to Cloud Backend every 2 seconds ──
+  // ── 2. Send Real Temp Data to Cloud ──
   if (now - lastSendTime >= SEND_INTERVAL_MS) {
     lastSendTime = now;
-    float temp = getTemp();
+
+    // Read ACTUAL temperature from DHT22 (Humidity removed)
+    float temperature = dht.readTemperature();
+
+    if (isnan(temperature)) {
+      Serial.println("[ERROR] DHT22 Read Failed! Check wiring on G4.");
+      temperature = 0.0;
+    }
 
     if (WiFi.status() == WL_CONNECTED) {
       WiFiClientSecure client;
-      client.setInsecure(); // Essential for free-tier cloud SSL bypass
+      client.setInsecure(); // Bypass SSL for Render Free Tier
 
       HTTPClient http;
-      http.begin(client, serverName); // Use secure client
+      http.begin(client, serverName);
       http.addHeader("Content-Type", "application/json");
 
+      // Payload strictly follows: RPM, TEMP, STATUS
       String jsonPayload = "{\"rpm\": " + String((int)currentRPM) +
-                           ", \"temp\": " + String(temp, 1) +
+                           ", \"temp\": " + String(temperature, 1) +
                            ", \"status\": \"" + fanStatus + "\"}";
 
       int httpResponseCode = http.POST(jsonPayload);
 
       if (httpResponseCode > 0) {
-        Serial.printf("[CLOUD] Send OK — HTTP %d\n", httpResponseCode);
+        Serial.printf("[CLOUD] Sent: %s | HTTP %d\n", jsonPayload.c_str(),
+                      httpResponseCode);
       } else {
-        Serial.printf("[CLOUD] Send ERROR — %s\n",
+        Serial.printf("[CLOUD] ERROR: %s\n",
                       http.errorToString(httpResponseCode).c_str());
       }
       http.end();
