@@ -1,13 +1,13 @@
 /*
  * ============================================================
- * RTCST - Real-Time CPU Fan Digital Twin
+ * RTCST - Real-Time CPU Fan Digital Twin (Cloud Edition)
  * ESP32 Firmware — Reads real fan RPM via tachometer (GPIO 27)
  * ============================================================
  */
 
-#include <ESPmDNS.h> // Added mDNS Library
 #include <HTTPClient.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h> // Required for HTTPS/Cloud communication
 
 // ──────────────────────────────────────────────
 // WiFi & Backend Config
@@ -15,12 +15,11 @@
 const char *ssid = "sepultura";
 const char *password = "R4t4m4h4tt4";
 
-// Using mDNS Hostname instead of fixed IP
-// Using fixed IP for more reliable connection on all networks
-const char *serverName = "http://10.53.107.77:5000/fan-data";
+// Your permanent cloud endpoint
+const char *serverName = "https://rtcst-git.onrender.com/fan-data";
 
 // ──────────────────────────────────────────────
-// Tachometer Config
+// Tachometer Config (DO NOT ALTER)
 // ──────────────────────────────────────────────
 #define TACH_PIN 27
 #define PULSES_PER_REV 2
@@ -34,6 +33,10 @@ unsigned long lastSendTime = 0;
 float currentRPM = 0;
 String fanStatus = "OFF";
 
+// Interrupt Service Routine — counts tach pulses
+void IRAM_ATTR tachISR() { pulseCount++; }
+
+// Read ESP32 internal temperature
 float getTemp() {
   float baseTemp = temperatureRead();
   float tempC = (baseTemp - 32.0) * 5.0 / 9.0;
@@ -44,12 +47,10 @@ float getTemp() {
   return tempC;
 }
 
-void IRAM_ATTR tachISR() { pulseCount++; }
-
 void setup() {
   Serial.begin(115200);
   Serial.println("\n========================================");
-  Serial.println(" RTCST — ESP32 Fan Digital Twin");
+  Serial.println(" RTCST — ESP32 Fan Digital Twin (CLOUD)");
   Serial.println("========================================");
 
   pinMode(TACH_PIN, INPUT_PULLUP);
@@ -62,15 +63,7 @@ void setup() {
     Serial.print(".");
   }
   Serial.println("\nWiFi CONNECTED!");
-
-  // Initialize mDNS to find the laptop by name
-  if (!MDNS.begin("esp32")) {
-    Serial.println("Error setting up MDNS responder!");
-  } else {
-    Serial.println("mDNS responder started: esp32.local");
-  }
-
-  Serial.print("Target Host: ");
+  Serial.print("Target Cloud Server: ");
   Serial.println(serverName);
   Serial.println("========================================\n");
 }
@@ -78,6 +71,7 @@ void setup() {
 void loop() {
   unsigned long now = millis();
 
+  // ── 1. Calculate RPM (Fan logic remains untouched) ──
   if (now - lastRpmCalcTime >= RPM_CALC_INTERVAL_MS) {
     noInterrupts();
     unsigned long pulses = pulseCount;
@@ -85,24 +79,34 @@ void loop() {
     interrupts();
 
     float elapsedMs = now - lastRpmCalcTime;
+
+    // Formula: $currentRPM = \left( \frac{pulses}{PULSES\_PER\_REV} \right)
+    // \times \left( \frac{60000.0}{elapsedMs} \right)$
     currentRPM = (pulses / (float)PULSES_PER_REV) * (60000.0 / elapsedMs);
-    fanStatus = (currentRPM < MIN_RPM_THRESHOLD) ? "OFF" : "ACTIVE";
-    if (fanStatus == "OFF")
+
+    if (currentRPM < MIN_RPM_THRESHOLD) {
       currentRPM = 0;
+      fanStatus = "OFF";
+    } else {
+      fanStatus = "ACTIVE";
+    }
 
     lastRpmCalcTime = now;
     Serial.printf("[TACH] RPM: %.0f | Status: %s\n", currentRPM,
                   fanStatus.c_str());
   }
 
+  // ── 2. Send data to Cloud Backend every 2 seconds ──
   if (now - lastSendTime >= SEND_INTERVAL_MS) {
     lastSendTime = now;
     float temp = getTemp();
 
     if (WiFi.status() == WL_CONNECTED) {
+      WiFiClientSecure client;
+      client.setInsecure(); // Essential for free-tier cloud SSL bypass
+
       HTTPClient http;
-      // The ESP32 will now resolve the .local address automatically
-      http.begin(serverName);
+      http.begin(client, serverName); // Use secure client
       http.addHeader("Content-Type", "application/json");
 
       String jsonPayload = "{\"rpm\": " + String((int)currentRPM) +
@@ -110,12 +114,12 @@ void loop() {
                            ", \"status\": \"" + fanStatus + "\"}";
 
       int httpResponseCode = http.POST(jsonPayload);
+
       if (httpResponseCode > 0) {
-        Serial.printf("[SEND] OK — HTTP %d\n", httpResponseCode);
+        Serial.printf("[CLOUD] Send OK — HTTP %d\n", httpResponseCode);
       } else {
-        Serial.printf(
-            "[SEND] ERROR — HTTP %d (Check if laptop is on hotspot)\n",
-            httpResponseCode);
+        Serial.printf("[CLOUD] Send ERROR — %s\n",
+                      http.errorToString(httpResponseCode).c_str());
       }
       http.end();
     } else {
